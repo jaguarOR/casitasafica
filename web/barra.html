@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Barra · Casita Sáfica</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<main>
+  <h1 class="logo">Barra · Staff</h1>
+
+  <!-- Login -->
+  <form id="login" class="card">
+    <h2>Clave de staff</h2>
+    <input id="pin" type="password" autocomplete="current-password" required />
+    <button type="submit">Entrar</button>
+    <div id="loginMsg" class="msg hidden"></div>
+  </form>
+
+  <section id="panel" class="hidden">
+    <!-- Escáner -->
+    <div id="vistaScan" class="card">
+      <h2>Escanea la tarjeta</h2>
+      <div id="lector"></div>
+      <button id="btnScan">📷 Abrir cámara</button>
+      <details style="margin-top:14px">
+        <summary class="muted">Buscar por teléfono</summary>
+        <div class="fila" style="align-items:end">
+          <input id="buscarTel" type="tel" inputmode="tel" placeholder="Últimos 4 dígitos o completo" />
+          <button id="btnBuscar" style="flex:0 0 90px">Buscar</button>
+        </div>
+        <div id="resultados"></div>
+      </details>
+      <div id="scanMsg" class="msg hidden"></div>
+    </div>
+
+    <!-- Clienta -->
+    <div id="vistaClienta" class="card hidden">
+      <h2 id="cNombre"></h2>
+      <p class="muted" id="cInfo"></p>
+      <div id="cSellos" class="sellos"></div>
+      <div id="cGratis" class="banner hidden">🎉 Tiene bebida GRATIS disponible</div>
+
+      <p style="margin-top:14px"><b>¿Cuántas bebidas pagó?</b></p>
+      <div class="fila">
+        <button data-n="1">+1</button>
+        <button data-n="2">+2</button>
+        <button data-n="3">+3</button>
+      </div>
+      <button id="btnCanjear" class="sec">🎁 Canjear bebida gratis</button>
+      <div id="cMsg" class="msg hidden"></div>
+      <button id="btnLink" class="sec">🔗 Copiar link de su tarjeta</button>
+      <button id="btnOtra">Siguiente clienta</button>
+    </div>
+
+    <button id="salir" class="sec">Cerrar sesión</button>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let pin = CS.store("session", "cs_pin");
+  let actual = null;   // token de la clienta en pantalla
+  let ocupado = false; // evita doble toque
+  let lector = null;
+
+  function msg(el, texto, tipo) {
+    el.textContent = texto;
+    el.className = "msg " + tipo;
+  }
+
+  // ---------- Login ----------
+  async function entrar(p) {
+    await CS.rpc("staff_login", { p_pin: p });
+    pin = p;
+    CS.store("session", "cs_pin", p);
+    $("login").classList.add("hidden");
+    $("panel").classList.remove("hidden");
+  }
+  $("login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await entrar($("pin").value); }
+    catch (err) { msg($("loginMsg"), err.message, "err"); }
+  });
+  if (pin) entrar(pin).catch(() => CS.store("session", "cs_pin", null));
+
+  $("salir").onclick = () => { CS.store("session", "cs_pin", null); location.reload(); };
+
+  // ---------- Escáner ----------
+  async function detenerScan() {
+    if (lector && lector.isScanning) await lector.stop().catch(() => {});
+    $("btnScan").classList.remove("hidden");
+  }
+  $("btnScan").onclick = async () => {
+    $("scanMsg").className = "msg hidden";
+    lector = lector || new Html5Qrcode("lector");
+    try {
+      $("btnScan").classList.add("hidden");
+      await lector.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: 220 },
+        async (texto) => {
+          const t = (texto.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i) || [])[0];
+          if (!t) return;
+          await detenerScan();
+          abrir(t);
+        }
+      );
+    } catch (e) {
+      $("btnScan").classList.remove("hidden");
+      msg($("scanMsg"), "No se pudo abrir la cámara. Revisa los permisos del navegador.", "err");
+    }
+  };
+
+  // ---------- Búsqueda por teléfono ----------
+  $("btnBuscar").onclick = async () => {
+    const box = $("resultados");
+    box.innerHTML = "";
+    try {
+      const filas = await CS.rpc("staff_buscar", { p_pin: pin, p_telefono: $("buscarTel").value });
+      if (!filas.length) { box.innerHTML = '<p class="muted">Sin resultados.</p>'; return; }
+      filas.forEach((f) => {
+        const div = document.createElement("div");
+        div.className = "resultado";
+        div.innerHTML = `<b></b> <span class="muted"></span><button class="sec">Abrir</button>`;
+        div.querySelector("b").textContent = f.nombre;
+        div.querySelector("span").textContent = `···${f.telefono.slice(-4)} · ${f.sellos} sellos`;
+        div.querySelector("button").onclick = () => abrir(f.token);
+        box.appendChild(div);
+      });
+    } catch (err) { msg($("scanMsg"), err.message, "err"); }
+  };
+
+  // ---------- Clienta ----------
+  function pintar(c) {
+    $("cNombre").textContent = c.nombre;
+    $("cInfo").textContent = `Tel ···${c.telefono.slice(-4)} · ${c.sellos} sellos · ${c.canjes} canjes`;
+    CS.pintarSellos($("cSellos"), Math.min(c.sellos, c.meta), c.meta);
+    $("cGratis").classList.toggle("hidden", c.sellos < c.meta);
+    $("btnCanjear").disabled = c.sellos < c.meta;
+  }
+
+  async function abrir(token) {
+    try {
+      const filas = await CS.rpc("staff_ver", { p_pin: pin, p_token: token });
+      if (!filas.length) { msg($("scanMsg"), "Esa tarjeta no existe.", "err"); return; }
+      actual = token;
+      $("cMsg").className = "msg hidden";
+      pintar(filas[0]);
+      $("vistaScan").classList.add("hidden");
+      $("vistaClienta").classList.remove("hidden");
+    } catch (err) { msg($("scanMsg"), err.message, "err"); }
+  }
+
+  async function refrescar() {
+    const filas = await CS.rpc("staff_ver", { p_pin: pin, p_token: actual });
+    pintar(filas[0]);
+  }
+
+  document.querySelectorAll("[data-n]").forEach((b) => {
+    b.onclick = async () => {
+      if (ocupado) return;
+      ocupado = true;
+      const n = Number(b.dataset.n);
+      try {
+        await CS.rpc("staff_sellar", { p_pin: pin, p_token: actual, p_cantidad: n });
+        await refrescar();
+        msg($("cMsg"), `✅ +${n} sello${n > 1 ? "s" : ""} agregado${n > 1 ? "s" : ""}`, "ok");
+      } catch (err) { msg($("cMsg"), err.message, "err"); }
+      ocupado = false;
+    };
+  });
+
+  $("btnCanjear").onclick = async () => {
+    if (ocupado) return;
+    ocupado = true;
+    try {
+      await CS.rpc("staff_canjear", { p_pin: pin, p_token: actual });
+      await refrescar();
+      msg($("cMsg"), "🎁 Bebida gratis canjeada. ¡Sírvele!", "ok");
+    } catch (err) { msg($("cMsg"), err.message, "err"); }
+    ocupado = false;
+  };
+
+  $("btnLink").onclick = async () => {
+    const link = CS.linkTarjeta(actual);
+    try { await navigator.clipboard.writeText(link); msg($("cMsg"), "Link copiado. Mándaselo por WhatsApp.", "ok"); }
+    catch (_) { msg($("cMsg"), link, "ok"); }
+  };
+
+  $("btnOtra").onclick = () => {
+    actual = null;
+    $("vistaClienta").classList.add("hidden");
+    $("vistaScan").classList.remove("hidden");
+    $("resultados").innerHTML = "";
+    $("buscarTel").value = "";
+    $("btnScan").click();
+  };
+</script>
+</body>
+</html>

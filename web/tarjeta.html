@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Casita Sáfica" />
+  <meta name="theme-color" content="#c2367a" />
+  <title>Mi tarjeta · Casita Sáfica</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<main>
+  <div id="cargando" class="card"><p>Cargando tu tarjeta…</p></div>
+
+  <div id="error" class="card hidden">
+    <h2>No encontramos tu tarjeta</h2>
+    <p class="muted">Pide en la barra que la busquen con tu teléfono, o crea una nueva.</p>
+    <a class="btn" href="index.html">Ir al registro</a>
+  </div>
+
+  <section id="contenido" class="hidden">
+    <div class="card tarjeta">
+      <div class="logo" style="color:#fff;background:none">Casita Sáfica</div>
+      <h1 id="nombre"></h1>
+      <p class="muted" id="progreso"></p>
+      <div id="sellos" class="sellos"></div>
+      <div id="gratis" class="banner hidden">🎉 ¡Tienes una bebida GRATIS! Muéstrale esto a la barra</div>
+      <div class="qr" id="qr"></div>
+      <p class="muted" style="text-align:center">Muestra este código en la barra en cada compra</p>
+    </div>
+
+    <div id="guardar" class="card">
+      <h2>📲 Guarda tu tarjeta</h2>
+      <p class="muted"><b>iPhone:</b> botón Compartir <b>⬆︎</b> → “Agregar a inicio”.</p>
+      <p class="muted"><b>Android:</b> menú <b>⋮</b> → “Agregar a la pantalla principal”.</p>
+      <p class="muted">Así queda como un ícono, sin instalar nada.</p>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  let token = params.get("t") || CS.store("local", "cs_token");
+
+  const $ = (id) => document.getElementById(id);
+  let ultimo = null;
+
+  function mostrar(id) {
+    ["cargando", "error", "contenido"].forEach((x) => $(x).classList.toggle("hidden", x !== id));
+  }
+
+  async function cargar() {
+    try {
+      const filas = await CS.rpc("tarjeta", { p_token: token });
+      const t = filas && filas[0];
+      if (!t) return mostrar("error");
+
+      const firma = t.sellos + "/" + t.canjes;
+      if (firma !== ultimo) {
+        if (ultimo !== null && navigator.vibrate) navigator.vibrate(120);
+        ultimo = firma;
+        $("nombre").textContent = "Hola, " + t.nombre + " 💜";
+        const faltan = Math.max(t.meta - t.sellos, 0);
+        $("progreso").textContent =
+          faltan > 0
+            ? `Llevas ${t.sellos} de ${t.meta}. Te faltan ${faltan} para tu bebida gratis.`
+            : `¡Completaste tus ${t.meta} sellos!`;
+        CS.pintarSellos($("sellos"), Math.min(t.sellos, t.meta), t.meta);
+        $("gratis").classList.toggle("hidden", t.sellos < t.meta);
+      }
+      mostrar("contenido");
+    } catch (e) {
+      if (ultimo === null) {
+        $("cargando").innerHTML = "<p>" + e.message + "</p>";
+      }
+    }
+  }
+
+  if (!token || !CS.UUID_RE.test(token)) {
+    mostrar("error");
+  } else {
+    CS.store("local", "cs_token", token);
+    // Mantén el token en la URL para que "Agregar a inicio" guarde el link correcto
+    if (params.get("t") !== token || params.has("nueva")) {
+      history.replaceState(null, "", "tarjeta.html?t=" + token);
+    }
+    const qr = qrcode(0, "M");
+    qr.addData(token);
+    qr.make();
+    $("qr").innerHTML = qr.createImgTag(6, 0, "Código de tu tarjeta");
+
+    cargar();
+    // Se actualiza sola mientras está abierta (la barra suma el sello y aquí aparece)
+    setInterval(() => { if (!document.hidden) cargar(); }, 4000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) cargar(); });
+  }
+</script>
+</body>
+</html>
